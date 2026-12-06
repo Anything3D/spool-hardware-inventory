@@ -201,6 +201,64 @@ function showToast(message, type = 'info') {
     }, 3200);
 }
 
+// Shared image compressor for Google Sheets 50k cell character limit
+function compressImageForSheet(file, onSuccess, onError) {
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+        const img = new Image();
+        img.onload = function() {
+            const canvas = document.createElement('canvas');
+            const MAX_SIZE = 400;
+            let width = img.width;
+            let height = img.height;
+            if (width > height) {
+                if (width > MAX_SIZE) { height *= MAX_SIZE / width; width = MAX_SIZE; }
+            } else {
+                if (height > MAX_SIZE) { width *= MAX_SIZE / height; height = MAX_SIZE; }
+            }
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+
+            if (dataUrl.length > 45000) {
+                if (onError) onError('Error: Image too complex for sheet cell!');
+            } else {
+                if (onSuccess) onSuccess(dataUrl, file.name);
+            }
+        };
+        img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+function updateHwPhotoPreview(url) {
+    const wrap = document.getElementById('hw-photo-preview-wrap');
+    const previewImg = document.getElementById('hw-photo-preview');
+    const clearBtn = document.getElementById('btn-clear-hw-photo');
+    const statusEl = document.getElementById('hw-image-upload-status');
+    const cleanUrl = (url || '').trim();
+
+    if (cleanUrl) {
+        if (previewImg) previewImg.src = cleanUrl;
+        if (wrap) wrap.classList.remove('hidden');
+        if (clearBtn) clearBtn.classList.remove('hidden');
+        if (statusEl) {
+            statusEl.innerText = cleanUrl.startsWith('data:') ? 'Compressed photo attached' : 'Photo URL linked';
+            statusEl.style.color = 'var(--success-light)';
+        }
+    } else {
+        if (previewImg) previewImg.src = '';
+        if (wrap) wrap.classList.add('hidden');
+        if (clearBtn) clearBtn.classList.add('hidden');
+        if (statusEl) {
+            statusEl.innerText = 'No photo attached';
+            statusEl.style.color = 'var(--text-muted)';
+        }
+    }
+}
+
 // Automatically heal shifted or legacy spool records
 function normalizeSpoolRecord(sp, idx = 0) {
     if (!sp || typeof sp !== 'object') {
@@ -445,7 +503,8 @@ function loadDatabase() {
             sizeT: hw.sizeT !== undefined ? String(hw.sizeT) : '',
             qty: hw.qty !== undefined ? String(hw.qty).trim() : '0',
             minQty: hw.minQty !== undefined && hw.minQty !== '' ? hw.minQty : 10,
-            remarks: String(hw.remarks || '').trim()
+            remarks: String(hw.remarks || '').trim(),
+            photoUrl: String(hw.photoUrl || '').trim()
         }));
     }
 
@@ -1028,15 +1087,22 @@ function renderCabinetGrid() {
             const sizeStr = sizes.length > 0 ? ` (${sizes.join('×')}mm)` : '';
             const displayQty = match.qty !== undefined && String(match.qty).trim() !== '' ? match.qty : '0';
             const extraCount = matches.length > 1 ? ` +${matches.length - 1}` : '';
+            const thumbMatch = matches.find(m => m.photoUrl && m.photoUrl.trim() !== '');
+            const thumbHtml = thumbMatch
+                ? `<img src="${escapeHtml(thumbMatch.photoUrl)}" class="hw-drawer-thumb" alt="${escapeHtml(boxLabel)}">`
+                : '';
 
             drawerDiv.innerHTML = `
                 <div class="drawer-meta-top">
                     <span class="drawer-label">${boxLabel}${extraCount}</span>
                     <span class="drawer-qty-badge">${escapeHtml(displayQty)}</span>
                 </div>
-                <div class="drawer-meta-bottom">
-                    <span class="drawer-category">${escapeHtml(match.category)}</span>
-                    <span class="drawer-spec">${escapeHtml(match.specification)}${escapeHtml(sizeStr)}</span>
+                <div class="drawer-bottom-row">
+                    <div class="drawer-meta-bottom">
+                        <span class="drawer-category">${escapeHtml(match.category)}</span>
+                        <span class="drawer-spec">${escapeHtml(match.specification)}${escapeHtml(sizeStr)}</span>
+                    </div>
+                    ${thumbHtml}
                 </div>
             `;
 
@@ -1061,6 +1127,8 @@ function renderCabinetGrid() {
                 document.getElementById('hardware-id').value = blankMatch ? blankMatch.id : '';
                 document.getElementById('hw-boxNo').value = boxLabel;
                 document.getElementById('hw-minQty').value = '10';
+                document.getElementById('hw-photoUrl').value = '';
+                updateHwPhotoPreview('');
                 modalHardware.showModal();
             });
         }
@@ -1108,7 +1176,7 @@ function renderHardware() {
     if (filtered.length === 0) {
         hardwareTbody.innerHTML = `
             <tr>
-                <td colspan="10" class="text-center" style="padding: 40px; color: var(--text-muted);">
+                <td colspan="11" class="text-center" style="padding: 40px; color: var(--text-muted);">
                     No matching hardware items found.
                 </td>
             </tr>
@@ -1126,7 +1194,12 @@ function renderHardware() {
         const sizeWStr = hw.sizeW && hw.sizeW !== 'N/A' ? `${hw.sizeW} mm` : '—';
         const sizeTStr = hw.sizeT && hw.sizeT !== 'N/A' ? `${hw.sizeT} mm` : '—';
 
+        const imgHtml = hw.photoUrl
+            ? `<img src="${escapeHtml(hw.photoUrl)}" class="hw-item-img" alt="${escapeHtml(hw.boxNo)}">`
+            : `<div class="hw-img-placeholder"><svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg></div>`;
+
         tr.innerHTML = `
+            <td style="width: 54px;">${imgHtml}</td>
             <td><span class="code-badge" style="color: var(--secondary-light); border-color: rgba(6,182,212,0.3);">${escapeHtml(hw.boxNo)}</span></td>
             <td style="font-weight: 600;">${escapeHtml(hw.category)}</td>
             <td><span class="code-badge">${escapeHtml(hw.specification)}</span></td>
@@ -1654,39 +1727,19 @@ function setupProjectHandlers() {
         btnUploadBomImg.addEventListener('click', () => inputBomImg.click());
         inputBomImg.addEventListener('change', (e) => {
             if (e.target.files && e.target.files.length > 0) {
-                const file = e.target.files[0];
-                const reader = new FileReader();
-                reader.onload = function(evt) {
-                    const img = new Image();
-                    img.onload = function() {
-                        const canvas = document.createElement('canvas');
-                        const MAX_SIZE = 400;
-                        let width = img.width;
-                        let height = img.height;
-                        if (width > height) {
-                            if (width > MAX_SIZE) { height *= MAX_SIZE / width; width = MAX_SIZE; }
-                        } else {
-                            if (height > MAX_SIZE) { width *= MAX_SIZE / height; height = MAX_SIZE; }
-                        }
-                        canvas.width = width;
-                        canvas.height = height;
-                        const ctx = canvas.getContext('2d');
-                        ctx.drawImage(img, 0, 0, width, height);
-                        const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
-
-                        if (dataUrl.length > 45000) {
-                            labelBomImg.innerText = 'Error: Image too complex for sheet cell!';
-                            labelBomImg.style.color = 'var(--danger)';
-                            txtBomImg.value = '';
-                        } else {
-                            txtBomImg.value = dataUrl;
-                            labelBomImg.innerText = 'Compressed & attached: ' + file.name;
-                            labelBomImg.style.color = 'var(--success-light)';
-                        }
-                    };
-                    img.src = evt.target.result;
-                };
-                reader.readAsDataURL(file);
+                compressImageForSheet(
+                    e.target.files[0],
+                    (dataUrl, fileName) => {
+                        txtBomImg.value = dataUrl;
+                        labelBomImg.innerText = 'Compressed & attached: ' + fileName;
+                        labelBomImg.style.color = 'var(--success-light)';
+                    },
+                    (errMsg) => {
+                        labelBomImg.innerText = errMsg;
+                        labelBomImg.style.color = 'var(--danger)';
+                        txtBomImg.value = '';
+                    }
+                );
             }
         });
     }
@@ -2273,7 +2326,50 @@ function setupModals() {
             formHardware.reset();
             document.getElementById('hardware-id').value = '';
             document.getElementById('hw-minQty').value = '10';
+            document.getElementById('hw-photoUrl').value = '';
+            updateHwPhotoPreview('');
             modalHardware.showModal();
+        });
+    }
+
+    // Hardware compartment photo upload & preview wiring
+    const btnUploadHwImg = document.getElementById('btn-upload-hw-image');
+    const inputHwImg = document.getElementById('hw-image-file');
+    const txtHwImg = document.getElementById('hw-photoUrl');
+    const btnClearHwPhoto = document.getElementById('btn-clear-hw-photo');
+    const labelHwImg = document.getElementById('hw-image-upload-status');
+
+    if (btnUploadHwImg && inputHwImg) {
+        btnUploadHwImg.addEventListener('click', () => inputHwImg.click());
+        inputHwImg.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files.length > 0) {
+                compressImageForSheet(
+                    e.target.files[0],
+                    (dataUrl, fileName) => {
+                        txtHwImg.value = dataUrl;
+                        updateHwPhotoPreview(dataUrl);
+                        if (labelHwImg) labelHwImg.innerText = 'Compressed & attached: ' + fileName;
+                    },
+                    (errMsg) => {
+                        txtHwImg.value = '';
+                        updateHwPhotoPreview('');
+                        if (labelHwImg) {
+                            labelHwImg.innerText = errMsg;
+                            labelHwImg.style.color = 'var(--danger)';
+                        }
+                    }
+                );
+                e.target.value = '';
+            }
+        });
+    }
+    if (txtHwImg) {
+        txtHwImg.addEventListener('input', () => updateHwPhotoPreview(txtHwImg.value));
+    }
+    if (btnClearHwPhoto) {
+        btnClearHwPhoto.addEventListener('click', () => {
+            if (txtHwImg) txtHwImg.value = '';
+            updateHwPhotoPreview('');
         });
     }
 
@@ -2422,6 +2518,8 @@ function openEditHardwareModal(id) {
     document.getElementById('hw-qty').value = hw.qty || '0';
     document.getElementById('hw-minQty').value = hw.minQty !== undefined && hw.minQty !== '' ? hw.minQty : '10';
     document.getElementById('hw-remarks').value = hw.remarks || '';
+    document.getElementById('hw-photoUrl').value = hw.photoUrl || '';
+    updateHwPhotoPreview(hw.photoUrl || '');
 
     modalHardware.showModal();
 }
@@ -2437,7 +2535,8 @@ function saveHardwareForm() {
         sizeT: document.getElementById('hw-sizeT').value.trim(),
         qty: document.getElementById('hw-qty').value.trim() || '0',
         minQty: !isNaN(parseInt(document.getElementById('hw-minQty').value, 10)) ? parseInt(document.getElementById('hw-minQty').value, 10) : 10,
-        remarks: document.getElementById('hw-remarks').value.trim()
+        remarks: document.getElementById('hw-remarks').value.trim(),
+        photoUrl: document.getElementById('hw-photoUrl').value.trim()
     };
 
     if (id) {
@@ -2619,7 +2718,8 @@ function runCSVImport(csvText) {
                 sizeT: row['t'] || row['size (t)'] || '',
                 qty: String(row['qty'] || row['quantity'] || '0').trim(),
                 minQty: String(row['min qty'] || row['minqty'] || '10').trim(),
-                remarks: row['remarks'] || row['notes'] || ''
+                remarks: row['remarks'] || row['notes'] || '',
+                photoUrl: row['photo url'] || row['photourl'] || row['photo'] || ''
             });
         }
         hardware = parsedHardware;
@@ -2639,10 +2739,10 @@ function exportCSVFile(dataArray, filename) {
     const isSpool = dataArray === spools;
     const headersLine = isSpool
         ? 'ID,Brand,Material,Color,HexCode,Quantity,ReorderLimit,Location,Notes'
-        : 'Box No.,Category,Specification,L/D,W,T,Qty,Min Qty,Remarks';
+        : 'Box No.,Category,Specification,L/D,W,T,Qty,Min Qty,Remarks,Photo URL';
     const keys = isSpool
         ? ['id', 'brand', 'material', 'color', 'hex', 'qty', 'reorder', 'location', 'notes']
-        : ['boxNo', 'category', 'specification', 'sizeLD', 'sizeW', 'sizeT', 'qty', 'minQty', 'remarks'];
+        : ['boxNo', 'category', 'specification', 'sizeLD', 'sizeW', 'sizeT', 'qty', 'minQty', 'remarks', 'photoUrl'];
 
     const rows = dataArray.map(item => keys.map(k => {
         let val = item[k] === undefined || item[k] === null ? '' : String(item[k]);
@@ -2744,7 +2844,8 @@ async function fetchFromCloud(isSilentStartup = false) {
                     sizeT: hw.sizeT !== undefined ? String(hw.sizeT) : '',
                     qty: hw.qty !== undefined ? String(hw.qty).trim() : '0',
                     minQty: hw.minQty !== undefined && String(hw.minQty).trim() !== '' ? String(hw.minQty).trim() : '10',
-                    remarks: String(hw.remarks || '').trim()
+                    remarks: String(hw.remarks || '').trim(),
+                    photoUrl: String(hw.photoUrl || '').trim()
                 }));
             }
 
@@ -2854,7 +2955,8 @@ async function pushToCloud(isAutoSync = false) {
                 sizeT: hw.sizeT,
                 qty: hw.qty,
                 minQty: hw.minQty !== undefined && hw.minQty !== '' ? hw.minQty : '10',
-                remarks: hw.remarks
+                remarks: hw.remarks,
+                photoUrl: hw.photoUrl || ''
             })),
             toolsAndHardware: toolsAndHardware.map(section => ({
                 id: section.id,
